@@ -71,6 +71,7 @@ the loop shut:
   it or replies to one of its messages. Chatter between other bots is ignored.
 - **A bot-turn cap per channel.** Even allowlisted, a channel delivers at most
   `botTurnLimit` bot messages per `botTurnWindowMs` (default: 12 per 10 min).
+  Only delivered messages count: one that doesn't mention us uses no turn.
   Over the cap they are dropped and a line goes to stderr. The cap is in-memory
   and resets when the server restarts.
 

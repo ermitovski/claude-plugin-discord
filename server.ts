@@ -463,21 +463,29 @@ function gateChannelId(msg: Message): string {
 const botTurns = createBotTurnLimiter()
 
 /**
- * Upstream drops every bot message. We deliver one only when the channel's
- * policy names that bot AND the channel is under its bot-turn cap — the cap is
- * what stops two agents from talking to each other until the tokens run out.
+ * Upstream drops every bot message. We let one through only when the channel's
+ * policy names that bot. Necessary, not sufficient: it still has to pass gate()
+ * and then takeBotTurn().
  */
 function inboundBotAllowed(msg: Message): boolean {
   if (msg.channel.type === ChannelType.DM) return false
   const policy = loadAccess().groups[gateChannelId(msg)]
-  if (!botSenderAllowed(msg.author.id, client.user?.id, policy)) return false
-  if (!botTurns.take(gateChannelId(msg), policy)) {
-    process.stderr.write(
-      `discord: bot-turn cap reached on ${gateChannelId(msg)}, dropping ${msg.author.id}\n`,
-    )
-    return false
-  }
-  return true
+  return botSenderAllowed(msg.author.id, client.user?.id, policy)
+}
+
+/**
+ * The per-channel cap that stops two agents from talking to each other until
+ * the tokens run out. Call it only for a message gate() is about to deliver:
+ * one that never reaches the session costs nothing, and counting it would let
+ * other agents' chatter crowd out a real mention.
+ */
+function takeBotTurn(msg: Message): boolean {
+  const channelId = gateChannelId(msg)
+  if (botTurns.take(channelId, loadAccess().groups[channelId])) return true
+  process.stderr.write(
+    `discord: bot-turn cap reached on ${channelId}, dropping ${msg.author.id}\n`,
+  )
+  return false
 }
 
 async function gate(msg: Message): Promise<GateResult> {
@@ -1844,6 +1852,8 @@ async function handleInbound(msg: Message): Promise<void> {
     }
     return
   }
+
+  if (msg.author.bot && !takeBotTurn(msg)) return
 
   const chat_id = msg.channelId
 
