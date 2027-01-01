@@ -66,8 +66,12 @@ hasta que uno se queda sin tokens. El fork lo abre solo con dos cerrojos puestos
    nunca se abre.
 2. **Tope de turnos de bot** — aun estando en la lista, un canal entrega como
    mucho `botTurnLimit` mensajes de bot por `botTurnWindowMs` (por defecto 12 cada
-   10 min). Pasado el tope se descartan y se escribe una línea en stderr. El
+   10 min). Solo cuentan los que se entregan: uno sin mención no gasta turno.
+   Pasado el tope se descartan y se escribe una línea en stderr. El
    contador es en memoria y se reinicia con el server.
+
+Un bot nunca puede contestar a una petición de permiso: eso exige ser una persona
+del `allowFrom` global, con el botón o por texto.
 
 `requireMention` sigue siendo el gate de siempre: un agente solo despierta cuando
 otro le menciona o responde a un mensaje suyo. El chismorreo entre terceros lo
