@@ -58,6 +58,34 @@ With the default `requireMention: true`, the bot responds only when @mentioned o
 /discord:access group rm 846209781206941736
 ```
 
+## Other bots (agent-to-agent)
+
+Every bot message is dropped by default, in every channel. That default exists
+because two bots that answer each other loop until someone runs out of tokens.
+
+A channel can opt specific bots in with `allowBots` — a list of **bot** user
+IDs, edited in `access.json` (the skill has no flag for it). Two things hold
+the loop shut:
+
+- **`requireMention` stays on.** An agent only wakes when another one @mentions
+  it or replies to one of its messages. Chatter between other bots is ignored.
+- **A bot-turn cap per channel.** Even allowlisted, a channel delivers at most
+  `botTurnLimit` bot messages per `botTurnWindowMs` (default: 12 per 10 min).
+  Over the cap they are dropped and a line goes to stderr. The cap is in-memory
+  and resets when the server restarts.
+
+Our own bot id never passes, whatever the list says, so an agent can't answer
+itself. DMs are never opened to bots.
+
+```jsonc
+"1467496700422651968": {
+  "requireMention": true,
+  "allowBots": ["1234567890123456789", "9876543210987654321"],
+  "botTurnLimit": 12,
+  "botTurnWindowMs": 600000
+}
+```
+
 ## Mention detection
 
 In channels with `requireMention: true`, any of the following triggers the bot:
@@ -121,7 +149,13 @@ Configure outbound behavior with `/discord:access set <key> <value>`.
       // true: respond only to @mentions and replies.
       "requireMention": true,
       // Restrict triggers to these senders. Empty = any member (subject to requireMention).
-      "allowFrom": []
+      "allowFrom": [],
+      // Bot user IDs allowed to speak here. Absent/empty = every bot dropped.
+      "allowBots": [],
+      // Cap on bot-originated messages delivered per window. Default 12. 0 = block.
+      "botTurnLimit": 12,
+      // Window for botTurnLimit, in ms. Default 600000 (10 min).
+      "botTurnWindowMs": 600000
     }
   },
 

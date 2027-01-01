@@ -42,6 +42,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, 
 import { homedir, tmpdir } from 'os'
 import { join, sep, dirname } from 'path'
 import { runExecScript } from './exec-command'
+import { botSenderAllowed, createBotTurnLimiter } from './bot-senders'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 
@@ -114,6 +115,16 @@ type PendingEntry = {
 type GroupPolicy = {
   requireMention: boolean
   allowFrom: string[]
+  /**
+   * Agent-to-agent: bot user IDs allowed to speak in this channel. Absent or
+   * empty keeps upstream behavior (every bot message dropped). See
+   * bot-senders.ts for why this is locked down and what the cap does.
+   */
+  allowBots?: string[]
+  /** Max bot-originated messages delivered per window. Default 12. 0 = block. */
+  botTurnLimit?: number
+  /** Sliding window for botTurnLimit, in ms. Default 600000. */
+  botTurnWindowMs?: number
 }
 
 type Access = {
@@ -440,6 +451,35 @@ function stopTypingLoop(channelId: string): void {
 
 const statusMessages = new Map<string, string>()
 
+/**
+ * Which channel's policy governs this message. Threads inherit their parent
+ * channel's opt-in; replies still go to msg.channelId (the thread), this is
+ * only the policy lookup.
+ */
+function gateChannelId(msg: Message): string {
+  return msg.channel.isThread() ? msg.channel.parentId ?? msg.channelId : msg.channelId
+}
+
+const botTurns = createBotTurnLimiter()
+
+/**
+ * Upstream drops every bot message. We deliver one only when the channel's
+ * policy names that bot AND the channel is under its bot-turn cap — the cap is
+ * what stops two agents from talking to each other until the tokens run out.
+ */
+function inboundBotAllowed(msg: Message): boolean {
+  if (msg.channel.type === ChannelType.DM) return false
+  const policy = loadAccess().groups[gateChannelId(msg)]
+  if (!botSenderAllowed(msg.author.id, client.user?.id, policy)) return false
+  if (!botTurns.take(gateChannelId(msg), policy)) {
+    process.stderr.write(
+      `discord: bot-turn cap reached on ${gateChannelId(msg)}, dropping ${msg.author.id}\n`,
+    )
+    return false
+  }
+  return true
+}
+
 async function gate(msg: Message): Promise<GateResult> {
   const access = loadAccess()
   const pruned = pruneExpired(access)
@@ -487,9 +527,7 @@ async function gate(msg: Message): Promise<GateResult> {
   // opt in per-channel rather than per-server. Threads inherit their
   // parent channel's opt-in; the reply still goes to msg.channelId
   // (the thread), this is only the gate lookup.
-  const channelId = msg.channel.isThread()
-    ? msg.channel.parentId ?? msg.channelId
-    : msg.channelId
+  const channelId = gateChannelId(msg)
   const policy = access.groups[channelId]
   if (!policy) return { action: 'drop' }
   const groupAllowFrom = policy.allowFrom ?? []
@@ -1783,7 +1821,7 @@ client.on('interactionCreate', async (interaction: Interaction) => {
 })
 
 client.on('messageCreate', msg => {
-  if (msg.author.bot) return
+  if (msg.author.bot && !inboundBotAllowed(msg)) return
   // First message of a thread started from a message: a system pointer back
   // to that message, with no text of its own.
   if (msg.type === MessageType.ThreadStarterMessage) return
