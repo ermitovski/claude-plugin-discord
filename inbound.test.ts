@@ -11,9 +11,10 @@ const CHANNEL = 'C1'
 const XAVI = 'U1'
 const PEER = 'B1'
 
-type Inbound = { id: string; from: string; bot?: boolean; mention?: boolean; thread?: boolean }
+type Inbound = { id: string; from: string; bot?: boolean; mention?: boolean; thread?: boolean; dm?: boolean; text?: string }
+type Permission = { request_id: string; behavior: string }
 
-async function deliver(msgs: Inbound[], botTurnLimit: number): Promise<{ ids: string[]; stderr: string }> {
+async function deliver(msgs: Inbound[], botTurnLimit: number): Promise<{ ids: string[]; permissions: Permission[]; stderr: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'discord-turns-'))
   try {
     writeFileSync(join(dir, 'access.json'), JSON.stringify({
@@ -27,12 +28,12 @@ async function deliver(msgs: Inbound[], botTurnLimit: number): Promise<{ ids: st
         this.user = { id: 'SELF' }
         for (const m of ${JSON.stringify(msgs)}) {
           this.emit('messageCreate', {
-            id: m.id, type: 0, content: m.id, reference: null, attachments: new Map(),
+            id: m.id, type: 0, content: m.text ?? m.id, react: async () => {}, reference: null, attachments: new Map(),
             createdAt: new Date(0), channelId: m.thread ? 'T1' : ${JSON.stringify(CHANNEL)},
             author: { id: m.from, username: m.from, bot: !!m.bot },
             mentions: { has: () => !!m.mention },
             channel: {
-              id: m.thread ? 'T1' : ${JSON.stringify(CHANNEL)}, type: m.thread ? 11 : 0,
+              id: m.thread ? 'T1' : ${JSON.stringify(CHANNEL)}, type: m.dm ? 1 : m.thread ? 11 : 0,
               parentId: m.thread ? ${JSON.stringify(CHANNEL)} : null,
               isThread: () => !!m.thread, sendTyping: async () => {},
             },
@@ -48,10 +49,14 @@ async function deliver(msgs: Inbound[], botTurnLimit: number): Promise<{ ids: st
       env: { PATH: process.env.PATH ?? '', HOME: dir, DISCORD_STATE_DIR: dir, DISCORD_BOT_TOKEN: 'test' },
     })
     const [out, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
-    const ids = out.split('\n').filter(Boolean).map(l => JSON.parse(l))
+    const sent = out.split('\n').filter(Boolean).map(l => JSON.parse(l))
+    const permissions = sent
+      .filter(m => m.method === 'notifications/claude/channel/permission')
+      .map(m => m.params as Permission)
+    const ids = sent
       .filter(m => m.method === 'notifications/claude/channel')
       .map(m => m.params.meta.message_id as string)
-    return { ids, stderr }
+    return { ids, permissions, stderr }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -80,5 +85,32 @@ test('mentions still hit the cap, and a human is never counted', async () => {
 
 test('a bot outside allowBots is dropped even when it mentions us', async () => {
   const r = await deliver([{ id: 'spam', from: 'B9', bot: true, mention: true }], 2)
+  expect(r.ids).toEqual([])
+})
+
+// Answering a permission prompt by text takes the same right as pressing its
+// button: being in the global allowFrom. Anyone else's "yes abcde" is chat.
+
+test('another bot cannot answer a permission prompt', async () => {
+  const r = await deliver([{ id: 'p', from: PEER, bot: true, mention: true, text: 'yes abcde' }], 2)
+  expect(r.permissions).toEqual([])
+  expect(r.ids).toEqual(['p'])
+})
+
+test('nor can a person in the channel who is not in allowFrom', async () => {
+  const r = await deliver([{ id: 'p', from: 'U9', mention: true, text: 'yes abcde' }], 2)
+  expect(r.permissions).toEqual([])
+  expect(r.ids).toEqual(['p'])
+})
+
+test('an allowlisted user still can, by DM or in the channel', async () => {
+  const r = await deliver([
+    { id: 'p1', from: XAVI, dm: true, text: 'yes abcde' },
+    { id: 'p2', from: XAVI, mention: true, text: 'No ABCDF' },
+  ], 2)
+  expect(r.permissions).toEqual([
+    { request_id: 'abcde', behavior: 'allow' },
+    { request_id: 'abcdf', behavior: 'deny' },
+  ])
   expect(r.ids).toEqual([])
 })

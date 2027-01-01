@@ -76,7 +76,8 @@ the loop shut:
   and resets when the server restarts.
 
 Our own bot id never passes, whatever the list says, so an agent can't answer
-itself. DMs are never opened to bots.
+itself. DMs are never opened to bots. And a bot can never answer a permission
+prompt: that takes a person in the global `allowFrom`, by button or by text.
 
 ```jsonc
 "1467496700422651968": {

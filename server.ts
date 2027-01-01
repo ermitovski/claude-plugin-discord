@@ -1859,9 +1859,12 @@ async function handleInbound(msg: Message): Promise<void> {
 
   // Permission-reply intercept: if this looks like "yes xxxxx" for a
   // pending permission request, emit the structured event instead of
-  // relaying as chat. The sender is already gate()-approved at this point
-  // (non-allowlisted senders were dropped above), so we trust the reply.
-  const permMatch = PERMISSION_REPLY_RE.exec(msg.content)
+  // relaying as chat. Passing gate() is not enough: a guild channel also lets
+  // in other people and allowBots. Same rule as the Allow/Deny buttons — only
+  // the global allowFrom, and never a bot. Anything else is relayed as chat.
+  const mayAnswerPermission =
+    !msg.author.bot && result.access.allowFrom.includes(msg.author.id)
+  const permMatch = mayAnswerPermission ? PERMISSION_REPLY_RE.exec(msg.content) : null
   if (permMatch) {
     void mcp.notification({
       method: 'notifications/claude/channel/permission',
