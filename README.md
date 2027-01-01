@@ -34,15 +34,56 @@ El plugin se sigue llamando `discord`: los tools (`mcp__plugin_discord_discord__
 
 La cache de plugins se versiona por `version` de `.claude-plugin/plugin.json` (`~/.claude/plugins/cache/ermitovski/discord/<version>/`): subirla en cada cambio que deba llegar a las instalaciones.
 
+**Desde la 0.1.0 la versión es del fork, no del upstream.** Hasta la 0.0.6 espejaba la del upstream, así que un cambio propio no movía la versión y no llegaba a las instalaciones sin reinstalar a mano. A partir de aquí: minor para cambios del fork, y al portar una versión nueva del upstream se anota cuál es en este README (punto 1) en vez de copiarla al `version`.
+
 ## Qué contiene
 
-El snapshot incluye cinco bloques de cambios sobre el upstream:
+El snapshot incluye seis bloques de cambios sobre el upstream:
 
-1. **Plugin v0.0.6 base** — tal como se distribuye en `anthropics/claude-plugins-official` (la versión de `plugin.json` marca 0.0.6). La 0.0.6 añade el tool `list_emojis`; la 0.0.5, el tool `create_thread` y el fix #1365 de `recipientId`; este último no se porta porque el patch #1091 de abajo ya lo cubre y además descarta el caso en que `recipientId` es el ID del propio bot
+1. **Plugin v0.0.6 base** — tal como se distribuye en `anthropics/claude-plugins-official` (el upstream portado es el 0.0.6; `plugin.json` ya lleva la versión del fork). La 0.0.6 añade el tool `list_emojis`; la 0.0.5, el tool `create_thread` y el fix #1365 de `recipientId`; este último no se porta porque el patch #1091 de abajo ya lo cubre y además descarta el caso en que `recipientId` es el ID del propio bot
 2. **Patch del issue #1091** — fix de la corrupción de `recipientId` en DMs tras prompts de permiso. Detalles en <https://github.com/anthropics/claude-plugins-official/issues/1091>
 3. **Slash commands añadidos localmente** — soporte completo para registrar y servir slash commands de Discord vía un fichero `commands.json`. Añade imports `SlashCommandBuilder`, `REST`, `Routes`, `ApplicationCommandOptionType` y el bloque "Slash commands config" en `server.ts`
 4. **Tools extra** — `send_embed` (embeds ricos para informes) y `send_buttons` (botones clicables con espera bloqueante, para aprobaciones remotas de acciones destructivas). Ver sección [Tools añadidos](#tools-añadidos).
 5. **Slash commands deterministas (`exec`)** — un comando puede responder ejecutando un script, sin despertar al modelo. Ver sección [Comandos deterministas](#comandos-deterministas-exec).
+6. **Agente a agente (`allowBots`)** — un canal puede dejar hablar a *otros bots*, por lista explícita de IDs y con un tope de turnos por ventana. Upstream descarta todo mensaje de bot. Ver sección [Agente a agente](#agente-a-agente-allowbots).
+
+## Agente a agente (`allowBots`)
+
+Xavi tiene tres agentes (Erm, ermit, cq) en tres Macs. Para que se coordinen por
+Discord en vez de por PRs de `brains-shared`, sus bots tienen que poder leerse
+entre ellos — y upstream descarta todo mensaje de bot en una línea:
+
+```ts
+if (msg.author.bot) return
+```
+
+Ese default es el correcto: sin él, dos bots que se contestan entran en bucle
+hasta que uno se queda sin tokens. El fork lo abre solo con dos cerrojos puestos:
+
+1. **`allowBots`** — lista de IDs de bot, por canal, en `access.json`. Ausente o
+   vacía = comportamiento de upstream (se descarta). El ID propio nunca pasa, esté
+   o no en la lista, así que un agente no puede contestarse a sí mismo. En DM
+   nunca se abre.
+2. **Tope de turnos de bot** — aun estando en la lista, un canal entrega como
+   mucho `botTurnLimit` mensajes de bot por `botTurnWindowMs` (por defecto 12 cada
+   10 min). Pasado el tope se descartan y se escribe una línea en stderr. El
+   contador es en memoria y se reinicia con el server.
+
+`requireMention` sigue siendo el gate de siempre: un agente solo despierta cuando
+otro le menciona o responde a un mensaje suyo. El chismorreo entre terceros lo
+ignora.
+
+```jsonc
+"1467496700422651968": {
+  "requireMention": true,
+  "allowBots": ["1234567890123456789", "9876543210987654321"],
+  "botTurnLimit": 12,
+  "botTurnWindowMs": 600000
+}
+```
+
+La lógica pura vive en `bot-senders.ts`, con tests en `bot-senders.test.ts`.
+Documentación de operación en [`ACCESS.md`](./ACCESS.md#other-bots-agent-to-agent).
 
 ## Comandos deterministas (`exec`)
 
